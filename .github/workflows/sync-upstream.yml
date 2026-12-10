@@ -1,0 +1,60 @@
+# Keeps this fork's dev = anomalyco/opencode-rune dev + the fork's own commits (the Nix flake), daily.
+# Rebases and force-pushes; on a rebase conflict it pushes nothing and fails, so GitHub emails the owner.
+# SYNC_TOKEN: a fine-grained PAT on this repo with Contents + Workflows read/write. GITHUB_TOKEN can't
+# push upstream's .github/workflows changes, and its pushes would not trigger nix-cache.yml either.
+name: sync-upstream
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+
+permissions:
+  actions: write # disable upstream's workflows below
+
+jobs:
+  sync:
+    if: github.repository == 'crayonnova/opencode-rune'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+      - name: Rebase onto upstream and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/anomalyco/opencode-rune.git
+          git fetch --no-tags upstream dev
+          if git merge-base --is-ancestor upstream/dev HEAD; then
+            echo "Already on top of upstream $(git rev-parse --short upstream/dev)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          before=$(git rev-parse HEAD)
+          git rebase upstream/dev || {
+            git rebase --abort
+            echo "::error::Rebase onto upstream dev conflicted; resolve locally: git fetch upstream && git rebase upstream/dev"
+            exit 1
+          }
+          # The lease: refuse if dev moved since checkout (a push of yours mid-run).
+          git push --force-with-lease=dev:"$before" origin HEAD:dev
+          {
+            echo "Rebased onto upstream $(git rev-parse --short upstream/dev)."
+            git diff --quiet "$before" HEAD -- Cargo.lock || echo "Cargo.lock changed: nix-cache rebuilds the dependency layer."
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Upstream's workflows run on Blacksmith runners this fork doesn't have (release.yml is scheduled
+      # too); keep everything but these two disabled so nothing queues for a day and fails.
+      - name: Disable upstream workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow list -R "$GITHUB_REPOSITORY" --all --json name,path,state \
+            --jq '.[] | select(.state == "active") | select(.path | test("/(nix-cache|sync-upstream)\\.yml$") | not) | .path' |
+          while read -r path; do
+            gh workflow disable -R "$GITHUB_REPOSITORY" "$(basename "$path")" && echo "disabled $path"
+          done
