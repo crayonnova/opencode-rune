@@ -94,7 +94,7 @@
             # The linker wrapper .cargo/config.toml names starts `#!/usr/bin/env bash`; no /usr/bin/env in the sandbox.
             postPatch = "patchShebangs --build apps/desktop/scripts/link-order-linux.sh";
 
-            # rune-paint's build.rs reads ../rune/src/shaders (git layout); vendored crates sit apart,
+            # rune-paint's build.rs reads ../rune-render/src/shaders (git layout); vendored crates sit apart,
             # so stage them at rune-paint/shaders/ the way rune's publish-crates.sh does.
             cargoVendorDir = craneLib.vendorCargoDeps {
               src = self;
@@ -104,7 +104,7 @@
                 preInstall = (old.preInstall or "") + ''
                   find . -name Cargo.toml.orig -delete
                 '' + lib.optionalString (lib.any (p: lib.hasPrefix "git+https://github.com/anomalyco/rune" p.source) ps) ''
-                  cp -r crates/rune/src/shaders crates/rune-paint/shaders
+                  cp -r crates/rune-render/src/shaders crates/rune-paint/shaders
                 '';
               });
             };
